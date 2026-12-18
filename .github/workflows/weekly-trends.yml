@@ -1,33 +1,38 @@
-name: Weekly GitHub Trends Auto Generator
+name: Weekly GeekNews Briefing Auto Generator
 
 on:
   schedule:
-    # 매주 토요일 18:00 KST (09:00 UTC)
-    - cron: '0 9 * * 6'
+    # 매주 금요일 18:00 KST (09:00 UTC)
+    - cron: '0 9 * * 5'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
-  generate-trends:
+  generate-geeknews-briefing:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+
     steps:
-      - name: Checkout Repository
+      - name: Check out repository (Shallow Clone)
         uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          fetch-depth: 1
 
-      - name: Commit & Push Auto-Generated Trends
+      - name: Generate Weekly GeekNews Briefing
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 scripts/generate_weekly_geeknews.py
+
+      - name: Commit and Push Weekly Briefing
         run: |
           git config --global user.name 'github-actions[bot]'
           git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-          git status
-          git add .
-          git commit -m "docs: Auto-generate weekly GitHub trends report [skip ci]" || echo "No changes to commit"
-          git push origin main
+          git add -A
+          git diff --quiet && git diff --staged --quiet || (git commit -m "docs: Auto-generate weekly GeekNews briefing ($(TZ=Asia/Seoul date +'%Y.%m.%d'))" && git push origin main)
