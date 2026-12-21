@@ -41,8 +41,12 @@ def fetch_rss_items(limit: int = 25) -> list[dict]:
                 for entry in entries[:limit]:
                     title_el = entry.find("atom:title", ns)
                     link_el = entry.find("atom:link", ns)
-                    content_el = entry.find("atom:content", ns) or entry.find("atom:summary", ns)
-                    updated_el = entry.find("atom:updated", ns) or entry.find("atom:published", ns)
+                    content_el = entry.find("atom:content", ns)
+                    if content_el is None:
+                        content_el = entry.find("atom:summary", ns)
+                    updated_el = entry.find("atom:updated", ns)
+                    if updated_el is None:
+                        updated_el = entry.find("atom:published", ns)
                     items.append({
                         "title": strip_html(title_el.text if title_el is not None else ""),
                         "link": link_el.attrib.get("href", "") if link_el is not None else "",
@@ -71,24 +75,59 @@ def fetch_rss_items(limit: int = 25) -> list[dict]:
 
 def discover_gemini_endpoints(api_key: str) -> list[str]:
     preferred = [
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-pro-latest:generateContent",
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
     ]
+    skip_keywords = (
+        "tts", "image", "audio", "embedding", "aqa", "imagen", "veo",
+        "robotics", "computer-use", "deep-research", "nano-banana",
+    )
     try:
         req = urllib.request.Request(
             f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        discovered = []
+
+        candidates = []
         for m in data.get("models", []):
             name = m.get("name", "")
+            lower = name.lower()
             methods = m.get("supportedGenerationMethods", [])
-            if "generateContent" in methods and ("gemini-2.5-flash" in name or "gemini-2.5-pro" in name):
-                discovered.append(f"https://generativelanguage.googleapis.com/v1beta/{name}:generateContent")
-        return discovered + preferred
-    except Exception:
+            if "generateContent" not in methods or "gemini" not in lower:
+                continue
+            if any(bad in lower for bad in skip_keywords):
+                continue
+
+            # Score models: prefer newest stable flash/pro models first
+            if "flash-latest" in lower:
+                score = 0
+            elif "gemini-3" in lower and "flash" in lower:
+                score = 1
+            elif "gemini-3" in lower and "pro" in lower:
+                score = 2
+            elif "gemini-3" in lower:
+                score = 3
+            elif "pro-latest" in lower:
+                score = 4
+            elif "flash" in lower and "lite" not in lower:
+                score = 5
+            elif "pro" in lower:
+                score = 6
+            else:
+                score = 10
+            candidates.append((score, f"https://generativelanguage.googleapis.com/v1beta/{name}:generateContent"))
+
+        candidates.sort(key=lambda x: x[0])
+        urls = [u for _, u in candidates]
+        for p in preferred:
+            if p not in urls:
+                urls.append(p)
+        print(f"Discovered {len(urls)} candidate Gemini endpoints")
+        return urls
+    except Exception as exc:
+        print(f"Model discovery warning: {exc}", file=sys.stderr)
         return preferred
 
 
